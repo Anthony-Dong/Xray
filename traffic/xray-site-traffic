@@ -1,0 +1,76 @@
+#!/usr/bin/python3
+import argparse
+import datetime as dt
+import json
+import sqlite3
+import subprocess
+from zoneinfo import ZoneInfo
+
+ZONE = ZoneInfo('Asia/Shanghai')
+LABELS = {'site-youtube':'YouTube','site-github':'GitHub','site-openai':'OpenAI',
+          'site-google':'Google','direct':'Other'}
+DIRECTIONS = ('uplink','downlink')
+
+def docker(*args):
+    return subprocess.check_output(['docker', *args], text=True, timeout=10)
+
+def collect(db, now):
+    identity = lambda: docker('inspect','-f','{{.Id}} {{.State.StartedAt}}','xray').strip()
+    instance = identity()
+    stats = json.loads(docker('exec','xray','xray','api','statsquery',
+                              '--server=127.0.0.1:10085','-pattern','outbound>>>'))
+    if instance != identity():
+        raise RuntimeError('Xray restarted during collection')
+    current = {}
+    for item in stats.get('stat',[]):
+        parts = item['name'].split('>>>')
+        if len(parts)==4 and parts[1] in LABELS and parts[3] in DIRECTIONS:
+            current[parts[1],parts[3]] = int(item.get('value',0))
+    if len(current)!=len(LABELS)*len(DIRECTIONS):
+        raise RuntimeError('Incomplete statistics')
+    hour=int(now.timestamp())//3600*3600
+    with db:
+        previous={(tag,d):v for tag,d,v in db.execute(
+            'SELECT tag,dir,bytes FROM checkpoint WHERE instance=?',(instance,))}
+        for (tag,direction), count in current.items():
+            before=previous.get((tag,direction),0)
+            delta=count-before if count>=before else count
+            if delta:
+                db.execute('''INSERT INTO hourly VALUES(?,?,?,?)
+                              ON CONFLICT(hour,tag,dir) DO UPDATE SET bytes=bytes+excluded.bytes''',
+                           (hour,tag,direction,delta))
+        db.execute('DELETE FROM checkpoint')
+        db.executemany('INSERT INTO checkpoint VALUES(?,?,?,?)',
+                       ((instance,tag,d,value) for (tag,d),value in current.items()))
+        db.execute('DELETE FROM hourly WHERE hour<?',(hour-90*86400,))
+
+def report(db, start, period):
+    start=start.replace(minute=0,second=0,microsecond=0)
+    if period=='day':
+        start=start.replace(hour=0)
+    end=start+dt.timedelta(hours=1 if period=='hour' else 24)
+    totals={(tag,d):v for tag,d,v in db.execute(
+        'SELECT tag,dir,SUM(bytes) FROM hourly WHERE hour>=? AND hour<? GROUP BY tag,dir',
+        (int(start.timestamp()),int(end.timestamp())))}
+    rows=[(label, *(totals.get((tag,d),0) for d in DIRECTIONS)) for tag,label in LABELS.items()]
+    total=sum(up+down for _,up,down in rows)
+    print(f'{start.isoformat()} to {end.isoformat()} | Xray site groups')
+    print(f'{"GROUP":12} {"UPLOAD MiB":>12} {"DOWNLOAD MiB":>14} {"SHARE":>8}')
+    for label,up,down in sorted(rows,key=lambda row:sum(row[1:]),reverse=True):
+        share=(up+down)/total if total else 0
+        print(f'{label:12} {up/1048576:12.3f} {down/1048576:14.3f} {share:8.1%}')
+
+p=argparse.ArgumentParser()
+p.add_argument('action',choices=('collect','hour','day'))
+p.add_argument('--at',help='Beijing date or date and hour')
+args=p.parse_args()
+now=dt.datetime.fromisoformat(args.at).replace(tzinfo=ZONE) if args.at else dt.datetime.now(ZONE)
+with sqlite3.connect('/var/lib/xray-traffic/sites.sqlite3') as db:
+    db.executescript('''
+        CREATE TABLE IF NOT EXISTS checkpoint(instance TEXT,tag TEXT,dir TEXT,bytes INTEGER,PRIMARY KEY(tag,dir));
+        CREATE TABLE IF NOT EXISTS hourly(hour INTEGER,tag TEXT,dir TEXT,bytes INTEGER,PRIMARY KEY(hour,tag,dir));
+    ''')
+    if args.action=='collect':
+        collect(db,now)
+    else:
+        report(db,now,args.action)

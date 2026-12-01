@@ -1,0 +1,7 @@
+[Unit]
+Description=Collect Xray IP traffic
+After=docker.service
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/local/bin/xray-traffic collect

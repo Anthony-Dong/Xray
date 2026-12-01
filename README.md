@@ -6,7 +6,7 @@
 
 ## 镜像特性
 
-- Xray-core v26.3.27 静态二进制，多阶段构建 + SHA256 校验，支持 amd64 / arm64
+- Xray-core v26.11.9 静态二进制，多阶段构建 + SHA256 校验，支持 amd64 / arm64
 - 复刻 233boy 脚本生成的 VLESS-REALITY 配置：`flow=xtls-rprx-vision`、屏蔽 BT / 国内 IP / 内网 IP
 - UUID / x25519 密钥对首次启动自动生成并持久化到数据卷，重启 / 重建容器不变
 - 内置 `info` 命令，随时查看连接信息与分享链接
@@ -28,7 +28,7 @@ docker run -d --name xray --restart unless-stopped --network host -v xray-data:/
 ```bash
 docker build -t xray-reality .
 # 国内加速:  docker build --build-arg GITHUB_MIRROR=https://ghfast.top/ -t xray-reality .
-# 固定版本:  docker build --build-arg XRAY_VERSION=v26.3.27 -t xray-reality .
+# 固定版本:  docker build --build-arg XRAY_VERSION=v26.11.9 -t xray-reality .
 ```
 
 ## 查看连接信息 / 分享链接
@@ -53,6 +53,10 @@ docker logs xray          # 启动时也会自动打印一次
 | `XRAY_ACCESS_LOG` | `/dev/null` | 访问日志，改 `/dev/stdout` 可在 docker logs 看连接记录 |
 | `XRAY_BAN_BT` / `XRAY_BAN_CN` / `XRAY_BAN_PRIVATE` | `true` | 屏蔽 BT / 国内 IP / 内网 IP |
 
+| `XRAY_SITE_STATS` | `false` | 生成配置时启用站点分类与本机 Stats API |
+
+站点流量和 IP 流量的小时、日报部署方式见 [流量统计](traffic/README.md)。
+
 ## 日常维护
 
 ```bash
@@ -63,7 +67,7 @@ docker rm -f xray       # 删除容器 (xray-data 卷保留, 凭据不丢)
 docker logs -f xray     # 跟踪日志
 ```
 
-升级 Xray 版本：改 Dockerfile 里的 `XRAY_VERSION`（或 `latest`）→ `docker build` → `docker rm -f xray` → 重新 `docker run`。数据卷不动，客户端无感知。
+升级 Xray 版本：改 Dockerfile 里的 `XRAY_VERSION`（或 `latest`）→ `docker build` → `docker rm -f xray` → 重新 `docker run`。保留原数据卷可继续使用现有客户端配置，替换容器时连接会短暂中断。
 
 ## 备份与迁移
 

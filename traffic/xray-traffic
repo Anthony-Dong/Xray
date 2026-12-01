@@ -1,0 +1,156 @@
+#!/usr/bin/python3
+import argparse
+import datetime as dt
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+from zoneinfo import ZoneInfo
+
+TABLE = 'xray_traffic_meter'
+MARK = '0x20000000'
+STATE = Path('/var/lib/xray-traffic')
+RUN = Path('/run/xray-traffic-meter.identity')
+ZONE = ZoneInfo('Asia/Shanghai')
+NAMES = ('client_up', 'client_down', 'target_up', 'target_down')
+
+def nft(*args, **kw):
+    return subprocess.run(['/usr/sbin/nft', *args], text=True, **kw)
+
+def current_identity():
+    r = subprocess.run(['docker', 'inspect', '-f', '{{.State.Pid}}', 'xray'], check=True, text=True, capture_output=True)
+    pid = int(r.stdout)
+    if pid <= 0:
+        raise RuntimeError('Xray container is stopped')
+    path = Path(f'/proc/{pid}/cgroup').read_text().strip().split('::', 1)[1]
+    if not re.fullmatch(r'/system.slice/docker-[a-f0-9]{64}\.scope', path):
+        raise RuntimeError('Unexpected Xray cgroup layout')
+    inode = (Path('/sys/fs/cgroup') / path.lstrip('/')).stat().st_ino
+    return path.lstrip('/'), inode
+
+def rules(cgroup, exists):
+    defs = []
+    inp = []
+    out = []
+    for family, addr_type, tag in [('ip', 'ipv4_addr', '4'), ('ip6', 'ipv6_addr', '6')]:
+        for name in NAMES:
+            defs.append(f'set {name}{tag} {{ type {addr_type}; flags dynamic,timeout; timeout 1d; size 65536; }}')
+        inp.extend([
+            f'ct direction original tcp dport 443 update @client_up{tag} {{ {family} saddr counter }}',
+            f'ct direction reply ct mark & {MARK} != 0 update @target_down{tag} {{ {family} saddr counter }}',
+        ])
+        out.extend([
+            f'ct direction reply tcp sport 443 update @client_down{tag} {{ {family} daddr counter }}',
+            f'ct direction original socket cgroupv2 level 2 "{cgroup}" {family} daddr != '+('0.0.0.0' if tag == '4' else '::')+f' ct mark set ct mark | {MARK} update @target_up{tag} {{ {family} daddr counter }}',
+        ])
+    return '\n'.join([
+        f'delete table inet {TABLE}' if exists else '',
+        f'table inet {TABLE} {{', *defs,
+        'chain inbound { type filter hook input priority filter; policy accept;',
+        'iifname != "eth0" return', *inp, '}',
+        'chain outbound { type filter hook output priority filter; policy accept;',
+        'oifname != "eth0" return', *out, '}', '}',
+    ])+'\n'
+
+def snapshot():
+    r = nft('-j','list','table','inet',TABLE,capture_output=True)
+    if r.returncode:
+        if 'No such file or directory' in r.stderr:
+            return None
+        r.check_returncode()
+    total = {}
+    for item in json.loads(r.stdout)['nftables']:
+        s = item.get('set')
+        if not s or s['name'][:-1] not in NAMES:
+            continue
+        for row in s.get('elem', []):
+            elem = row['elem']
+            addr = str(ipaddress.ip_address(elem['val']))
+            total[s['name'][:-1], addr] = int(elem['counter']['bytes'])
+    return total
+
+def connect():
+    db = sqlite3.connect(STATE / 'traffic.sqlite3')
+    db.execute('PRAGMA journal_mode=WAL')
+    db.executescript('''
+        CREATE TABLE IF NOT EXISTS checkpoint(
+            kind TEXT, ip TEXT, bytes INTEGER, PRIMARY KEY(kind, ip)
+        );
+        CREATE TABLE IF NOT EXISTS hourly(
+            hour INTEGER, kind TEXT, ip TEXT, bytes INTEGER,
+            PRIMARY KEY(hour, kind, ip)
+        );
+    ''')
+    return db
+
+def collect(db, values):
+    ts = int(dt.datetime.now(dt.timezone.utc).timestamp())
+    hour = ts // 3600 * 3600
+    prev = {(k,i): n for k,i,n in db.execute('SELECT kind,ip,bytes FROM checkpoint')}
+    with db:
+        for (kind, ip), count in values.items():
+            before = prev.get((kind,ip),0)
+            delta = count-before if count >= before else count
+            if delta:
+                db.execute('''INSERT INTO hourly VALUES (?,?,?,?)
+                    ON CONFLICT(hour,kind,ip) DO UPDATE SET bytes=bytes+excluded.bytes''',
+                    (hour,kind,ip,delta))
+        db.execute('DELETE FROM checkpoint')
+        db.executemany('INSERT INTO checkpoint VALUES (?,?,?)',((k,i,n) for (k,i),n in values.items()))
+
+def tick():
+    values = snapshot()
+    with connect() as db:
+        if values is not None:
+            collect(db,values)
+        cgroup,inode = current_identity()
+        identity = f'{cgroup} {inode}'
+        known = RUN.read_text() if RUN.exists() else ''
+        if values is None or known != identity:
+            config = rules(cgroup, values is not None)
+            nft('-c','-f','-',input=config,check=True)
+            nft('-f','-',input=config,check=True)
+            with db:
+                db.execute('DELETE FROM checkpoint')
+            RUN.write_text(identity)
+            print('Xray counters ready')
+        with db:
+            cutoff = int(dt.datetime.now(dt.timezone.utc).timestamp())-90*86400
+            db.execute('DELETE FROM hourly WHERE hour < ?', (cutoff,))
+
+def report(period, view, limit, at):
+    now = dt.datetime.fromisoformat(at).replace(tzinfo=ZONE) if at else dt.datetime.now(ZONE)
+    if period == 'hour':
+        since = now.replace(minute=0,second=0,microsecond=0)
+    else:
+        since = now.replace(hour=0,minute=0,second=0,microsecond=0)
+    until = since + (dt.timedelta(hours=1) if period == 'hour' else dt.timedelta(days=1))
+    prefix = 'client' if view == 'source' else 'target'
+    with connect() as db:
+        rows = db.execute('''
+            SELECT ip,
+                SUM(CASE WHEN kind=? THEN bytes ELSE 0 END) AS up,
+                SUM(CASE WHEN kind=? THEN bytes ELSE 0 END) AS down
+            FROM hourly WHERE hour >= ? AND hour < ? AND kind IN (?,?)
+            GROUP BY ip ORDER BY SUM(bytes) DESC LIMIT ?
+        ''',(prefix+'_up',prefix+'_down',int(since.timestamp()),int(until.timestamp()),prefix+'_up',prefix+'_down',limit))
+        print(f'{view} | {since.isoformat()} to {until.isoformat()} | bytes from last collection')
+        print(f'{"IP":40} {"UPLOAD MiB":>12} {"DOWNLOAD MiB":>12}')
+        for ip,up,down in rows:
+            print(f'{ip:40} {up/1048576:12.3f} {down/1048576:12.3f}')
+
+if __name__ == '__main__':
+    p = argparse.ArgumentParser()
+    p.add_argument('action', choices=['collect','hour','day'])
+    p.add_argument('--view', choices=['source','destination','both'], default='both')
+    p.add_argument('--at', help='Asia/Shanghai date or date and hour')
+    p.add_argument('--limit', type=int, default=25)
+    a = p.parse_args()
+    if a.action == 'collect':
+        tick()
+    else:
+        for v in ('source','destination') if a.view == 'both' else (a.view,):
+            report(a.action,v,a.limit,a.at)

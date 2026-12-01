@@ -8,7 +8,7 @@
 # 构建镜像:
 #   docker build -t xray-reality .
 #   国内加速: docker build --build-arg GITHUB_MIRROR=https://ghfast.top/ -t xray-reality .
-#   指定版本: docker build --build-arg XRAY_VERSION=v26.3.27 -t xray-reality .
+#   指定版本: docker build --build-arg XRAY_VERSION=v26.11.9 -t xray-reality .
 #
 # 运行 (host 网络, 端口直通, 最省事):
 #   docker run -d --name xray --restart unless-stopped --network host xray-reality
@@ -41,9 +41,9 @@
 FROM alpine:3.20 AS builder
 
 # 可选参数:
-#   XRAY_VERSION  固定 Xray-core 版本 (默认 v26.3.27, 也可 latest)
+#   XRAY_VERSION  固定 Xray-core 版本 (默认 v26.11.9, 也可 latest)
 #   GITHUB_MIRROR GitHub 下载加速前缀, 注意以 / 结尾, 如 https://ghfast.top/
-ARG XRAY_VERSION=v26.3.27
+ARG XRAY_VERSION=v26.11.9
 ARG GITHUB_MIRROR=
 
 RUN apk add --no-cache curl unzip
@@ -77,13 +77,15 @@ FROM alpine:3.20
 
 LABEL org.opencontainers.image.title="xray-reality" \
       org.opencontainers.image.description="233boy/Xray 风格的 VLESS + Reality 服务端 (无需域名和证书, 抗主动探测)" \
-      org.opencontainers.image.source="https://github.com/233boy/Xray"
+      org.opencontainers.image.source="https://github.com/Anthony-Dong/Xray"
 
 RUN apk add --no-cache jq ca-certificates \
  && mkdir -p /etc/xray /usr/local/share/xray
 
 COPY --from=builder /out/xray /usr/local/bin/xray
 COPY --from=builder /out/geoip.dat /out/geosite.dat /usr/local/share/xray/
+
+COPY traffic/site-routing.jq /usr/local/share/xray/site-routing.jq
 
 RUN chmod +x /usr/local/bin/xray
 
@@ -299,6 +301,10 @@ else
           (if $banPrivate then {"type":"field","ip":["geoip:private"],"outboundTag":"block"} else empty end)
         ]' \
      "$TEMPLATE" > "$CONFIG.tmp"
+  if [ "${XRAY_SITE_STATS:-false}" = true ]; then
+    jq -e -f /usr/local/share/xray/site-routing.jq "$CONFIG.tmp" > "$CONFIG.stats.tmp"
+    mv "$CONFIG.stats.tmp" "$CONFIG.tmp"
+  fi
   mv "$CONFIG.tmp" "$CONFIG"
   touch "$MARKER"
 

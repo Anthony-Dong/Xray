@@ -1,0 +1,7 @@
+[Unit]
+Description=Collect Xray site-group stats
+After=docker.service
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/local/bin/xray-site-traffic collect

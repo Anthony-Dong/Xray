@@ -1,0 +1,8 @@
+[Unit]
+Description=Collect Xray site-group flow totals every minute
+[Timer]
+OnCalendar=*-*-* *:*:15
+AccuracySec=1s
+Persistent=true
+[Install]
+WantedBy=timers.target
