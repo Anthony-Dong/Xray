@@ -38,7 +38,7 @@
 #   sysctl -w net.core.default_qdisc=fq
 #   sysctl -w net.ipv4.tcp_congestion_control=bbr
 
-FROM alpine:3.20 AS builder
+FROM python:3.13-slim AS builder
 
 # 可选参数:
 #   XRAY_VERSION  固定 Xray-core 版本 (默认 v26.11.9, 也可 latest)
@@ -46,7 +46,9 @@ FROM alpine:3.20 AS builder
 ARG XRAY_VERSION=v26.11.9
 ARG GITHUB_MIRROR=
 
-RUN apk add --no-cache curl unzip
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl unzip \
+ && rm -rf /var/lib/apt/lists/*
 
 ARG TARGETARCH
 
@@ -73,13 +75,15 @@ RUN set -eux; \
     mkdir -p /out; \
     unzip -q /tmp/xray.zip -d /out
 
-FROM alpine:3.20
+FROM python:3.13-slim
 
 LABEL org.opencontainers.image.title="xray-reality" \
       org.opencontainers.image.description="233boy/Xray 风格的 VLESS + Reality 服务端 (无需域名和证书, 抗主动探测)" \
       org.opencontainers.image.source="https://github.com/Anthony-Dong/Xray"
 
-RUN apk add --no-cache jq ca-certificates python3 \
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends jq wget \
+ && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /etc/xray /usr/local/share/xray
 
 COPY --from=builder /out/xray /usr/local/bin/xray
