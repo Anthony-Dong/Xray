@@ -4,7 +4,14 @@
 
 为使用镜像入口脚本生成配置的容器设置 `XRAY_SITE_STATS=true`。启用后先匹配原有的拦截规则，再按 YouTube、GitHub、OpenAI（含 Codex）、Google 分配出站标签，其余走 direct。Stats API 只监听 `127.0.0.1:10085`。站点采集不需要访问日志。
 
-已有自定义配置可以在宿主机上用 `jq -e -f traffic/site-routing.jq <原配置> > <候选配置>` 生成候选文件。保持配置文件权限仅管理员可读，先执行 `docker exec xray xray run -test -c /etc/xray/<候选配置文件名>`，再备份并替换运行配置，重启容器。启用前确认本机 10085 未被占用。
+已有自定义配置时，用新构建的镜像内置规则生成候选文件。先确认本机 10085 未被占用，在宿主机执行：
+
+```bash
+docker exec xray sh -c 'umask 077; jq -e -f /usr/local/share/xray/site-routing.jq /etc/xray/config.json > /etc/xray/config.site-stats.json'
+docker exec xray xray run -test -c /etc/xray/config.site-stats.json
+```
+
+校验成功后，备份当前配置，再用候选配置替换并重启容器。
 
 ## 在宿主机安装采集任务
 
