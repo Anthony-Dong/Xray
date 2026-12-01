@@ -79,93 +79,15 @@ LABEL org.opencontainers.image.title="xray-reality" \
       org.opencontainers.image.description="233boy/Xray 风格的 VLESS + Reality 服务端 (无需域名和证书, 抗主动探测)" \
       org.opencontainers.image.source="https://github.com/Anthony-Dong/Xray"
 
-RUN apk add --no-cache jq ca-certificates \
+RUN apk add --no-cache jq ca-certificates python3 \
  && mkdir -p /etc/xray /usr/local/share/xray
 
 COPY --from=builder /out/xray /usr/local/bin/xray
 COPY --from=builder /out/geoip.dat /out/geosite.dat /usr/local/share/xray/
 
-COPY traffic/site-routing.jq /usr/local/share/xray/site-routing.jq
-
-RUN chmod +x /usr/local/bin/xray
-
-# 233boy 脚本生成的 VLESS-REALITY 服务端配置模板 (entrypoint 以它为底稿, 用 jq 注入环境变量)
-# 日志: error 输出到容器 stderr, docker logs 可见; access 默认 /dev/null 避免公网扫描刷屏
-RUN cat > /usr/local/share/xray/config.default.json <<'JSON'
-{
-  "log": {
-    "access": "/dev/null",
-    "error": "/dev/stderr",
-    "loglevel": "warning"
-  },
-  "dns": {},
-  "inbounds": [
-    {
-      "tag": "vless-reality",
-      "listen": "0.0.0.0",
-      "port": 443,
-      "protocol": "vless",
-      "settings": {
-        "clients": [
-          {
-            "id": "uuid",
-            "flow": "xtls-rprx-vision"
-          }
-        ],
-        "decryption": "none"
-      },
-      "streamSettings": {
-        "network": "tcp",
-        "security": "reality",
-        "realitySettings": {
-          "dest": "REPLACE-ME.example.com:443",
-          "serverNames": ["REPLACE-ME.example.com", ""],
-          "publicKey": "REPLACE-ME-PUBLIC-KEY",
-          "privateKey": "REPLACE-ME-PRIVATE-KEY",
-          "shortIds": [""]
-        }
-      },
-      "sniffing": {
-        "enabled": true,
-        "destOverride": ["http", "tls"],
-        "routeOnly": true
-      }
-    }
-  ],
-  "outbounds": [
-    {
-      "tag": "direct",
-      "protocol": "freedom",
-      "settings": {}
-    },
-    {
-      "tag": "block",
-      "protocol": "blackhole",
-      "settings": {}
-    }
-  ],
-  "routing": {
-    "domainStrategy": "IPIfNonMatch",
-    "rules": [
-      {
-        "type": "field",
-        "protocol": ["bittorrent"],
-        "outboundTag": "block"
-      },
-      {
-        "type": "field",
-        "ip": ["geoip:cn"],
-        "outboundTag": "block"
-      },
-      {
-        "type": "field",
-        "ip": ["geoip:private"],
-        "outboundTag": "block"
-      }
-    ]
-  }
-}
-JSON
+COPY render-config.py /usr/local/share/xray/render-config.py
+RUN chmod +x /usr/local/bin/xray \
+ && python3 /usr/local/share/xray/render-config.py --template > /usr/local/share/xray/config.default.json
 
 # 入口脚本 (启动时根据环境变量生成 config.json, 校验后打印分享链接并启动 xray)
 RUN cat > /usr/local/bin/entrypoint.sh <<'ENTRYPOINT'
@@ -276,35 +198,15 @@ else
     ADDR="$(hostname -i | awk '{print $1}')"
     log "警告: 未能探测到公网 IP, 分享链接暂用容器 IP ($ADDR), 如有误请设置 XRAY_ADDR 环境变量"
   fi
-  # ---- 用 jq 生成配置, 保证特殊字符被正确转义 ----
-  jq --argjson port "$PORT" \
-     --arg uuid "$UUID" \
-     --arg sni "$SNI" \
-     --arg pbk "$PBK" \
-     --arg pvk "$PVK" \
-     --arg access "$ACCESS" \
-     --arg loglevel "$LOGLEVEL" \
-     --argjson banBt "$BAN_BT" \
-     --argjson banCn "$BAN_CN" \
-     --argjson banPrivate "$BAN_PRIVATE" \
-     '.log.access = $access
-      | .log.loglevel = $loglevel
-      | .inbounds[0].port = $port
-      | .inbounds[0].settings.clients[0].id = $uuid
-      | .inbounds[0].streamSettings.realitySettings.dest = ($sni + ":443")
-      | .inbounds[0].streamSettings.realitySettings.serverNames = [$sni, ""]
-      | .inbounds[0].streamSettings.realitySettings.publicKey = $pbk
-      | .inbounds[0].streamSettings.realitySettings.privateKey = $pvk
-      | .routing.rules = [
-          (if $banBt then {"type":"field","protocol":["bittorrent"],"outboundTag":"block"} else empty end),
-          (if $banCn then {"type":"field","ip":["geoip:cn"],"outboundTag":"block"} else empty end),
-          (if $banPrivate then {"type":"field","ip":["geoip:private"],"outboundTag":"block"} else empty end)
-        ]' \
-     "$TEMPLATE" > "$CONFIG.tmp"
-  if [ "${XRAY_SITE_STATS:-false}" = true ]; then
-    jq -e -f /usr/local/share/xray/site-routing.jq "$CONFIG.tmp" > "$CONFIG.stats.tmp"
-    mv "$CONFIG.stats.tmp" "$CONFIG.tmp"
-  fi
+  # Render only after UUID and REALITY keys have been loaded or generated.
+  (
+    umask 077
+    XRAY_PORT="$PORT" XRAY_UUID="$UUID" XRAY_SNI="$SNI" \
+      XRAY_PUBLIC_KEY="$PBK" XRAY_PRIVATE_KEY="$PVK" \
+      XRAY_ACCESS_LOG="$ACCESS" XRAY_LOG_LEVEL="$LOGLEVEL" \
+      XRAY_BAN_BT="$BAN_BT" XRAY_BAN_CN="$BAN_CN" XRAY_BAN_PRIVATE="$BAN_PRIVATE" \
+      python3 /usr/local/share/xray/render-config.py --render "$TEMPLATE" > "$CONFIG.tmp"
+  )
   mv "$CONFIG.tmp" "$CONFIG"
   touch "$MARKER"
 
