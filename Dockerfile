@@ -87,7 +87,7 @@ COPY --from=builder /out/geoip.dat /out/geosite.dat /usr/local/share/xray/
 
 RUN cat > /usr/local/share/xray/site-routing.jq <<'JQ'
 # Keep blocking rules ahead of site classifications and preserve the default outbound.
-["youtube", "github", "openai", "google"] as $groups
+["youtube", "github", "openai", "twitter", "google"] as $groups
 | if .api or .stats or any(.outbounds[]; (.tag // "") | startswith("site-")) then
     error("site grouping requires a config without an existing stats API or site tags")
   else . end

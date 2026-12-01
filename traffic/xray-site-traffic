@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 ZONE = ZoneInfo('Asia/Shanghai')
 LABELS = {'site-youtube':'YouTube','site-github':'GitHub','site-openai':'OpenAI',
-          'site-google':'Google','direct':'Other'}
+          'site-twitter':'Twitter/X','site-google':'Google','direct':'Other'}
 DIRECTIONS = ('uplink','downlink')
 
 def docker(*args):

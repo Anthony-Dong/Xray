@@ -2,7 +2,7 @@
 
 ## 站点分组
 
-为使用镜像入口脚本生成配置的容器设置 `XRAY_SITE_STATS=true`。启用后先匹配原有的拦截规则，再按 YouTube、GitHub、OpenAI（含 Codex）、Google 分配出站标签，其余走 direct。Stats API 只监听 `127.0.0.1:10085`。站点采集不需要访问日志。
+为使用镜像入口脚本生成配置的容器设置 `XRAY_SITE_STATS=true`。启用后先匹配原有的拦截规则，再按 YouTube、GitHub、OpenAI（含 Codex）、Twitter/X、Google 分配出站标签，其余走 direct。Stats API 只监听 `127.0.0.1:10085`。站点采集不需要访问日志。
 
 已有自定义配置时，用新构建的镜像内置规则生成候选文件。先确认本机 10085 未被占用，在宿主机执行：
 
