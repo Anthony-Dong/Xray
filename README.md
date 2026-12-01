@@ -2,8 +2,6 @@
 
 本仓库是 [233boy/Xray](https://github.com/233boy/Xray) 的 **Docker 化维护分支**：不再使用整机的 systemd 安装脚本，改为一个**自包含的 Docker 镜像**来部署和维护 233boy 风格的 **VLESS + Reality** 服务端——无需自己的域名和证书，TLS 握手直接"借用"真实大网站的证书，抗主动探测能力最强。
 
-> 上游原脚本的使用文档见 [old_readme.md](old_readme.md)。
-
 ## 镜像特性
 
 - Xray-core v26.11.9 静态二进制，多阶段构建 + SHA256 校验，支持 amd64 / arm64
@@ -78,7 +76,7 @@ docker run -d --name xray --restart unless-stopped --network host -v xray-data:/
 
 UUID / 公钥 / SNI 原样迁移，客户端零改动。**注意**：`xray-data-backup.tar.gz` 含私钥，不要提交到仓库或放到不安全的地方（已在 .gitignore 中排除）。
 
-## 与上游脚本 (old_readme.md) 的差异
+## 与上游脚本的差异
 
 | 上游 233boy 脚本 | 本镜像 |
 |---|---|
@@ -88,4 +86,4 @@ UUID / 公钥 / SNI 原样迁移，客户端零改动。**注意**：`xray-data-
 | 安装时随机选 SNI | 固定默认 `www.paypal.com`（环境变量可改） |
 | 整机安装，重装麻烦 | 镜像零依赖，`docker save/load` 随处迁移 |
 
-配置生成逻辑复刻自上游 `src/core.sh` 的 VLESS-REALITY 分支；上游更新后，同步成本就是改一个版本号或模板。
+配置生成逻辑参考了 [上游 VLESS-REALITY 实现](https://github.com/233boy/Xray)。
