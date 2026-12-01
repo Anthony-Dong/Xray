@@ -1,2 +1,5 @@
 # 含私钥的备份, 严禁入库
 xray-data-backup.tar.gz
+
+# 本地导出的容器镜像
+/xray-reality-image.tar.gz

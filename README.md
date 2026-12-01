@@ -14,21 +14,11 @@
 
 ## 快速开始
 
-### 方式一：直接用仓库里的镜像包（免构建）
-
-```bash
-docker load < xray-reality-image.tar.gz
-docker run -d --name xray --restart unless-stopped --network host -v xray-data:/etc/xray xray-reality
-```
-
-> 仓库里的 `xray-reality-image.tar.gz` 是手工导出的快照（2026-10-09, Xray v26.3.27），可能落后于 Dockerfile；要最新请用方式二自己构建。
-
-### 方式二：自己构建
-
 ```bash
 docker build -t xray-reality .
 # 国内加速:  docker build --build-arg GITHUB_MIRROR=https://ghfast.top/ -t xray-reality .
 # 固定版本:  docker build --build-arg XRAY_VERSION=v26.11.9 -t xray-reality .
+docker run -d --name xray --restart unless-stopped --network host -v xray-data:/etc/xray xray-reality
 ```
 
 ## 查看连接信息 / 分享链接
@@ -71,17 +61,16 @@ docker logs -f xray     # 跟踪日志
 
 ## 备份与迁移
 
-镜像和凭据各导一份：
+备份配置与凭据数据卷：
 
 ```bash
-docker save xray-reality | gzip > xray-reality-image.tar.gz
 tar -czf xray-data-backup.tar.gz -C /var/lib/docker/volumes/xray-data/_data .
 ```
 
-新机器恢复：
+在新机器检出仓库后，构建镜像并恢复数据卷：
 
 ```bash
-docker load < xray-reality-image.tar.gz
+docker build -t xray-reality .
 mkdir -p /var/lib/docker/volumes/xray-data/_data
 tar -xzf xray-data-backup.tar.gz -C /var/lib/docker/volumes/xray-data/_data
 docker run -d --name xray --restart unless-stopped --network host -v xray-data:/etc/xray xray-reality
